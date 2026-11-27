@@ -43,11 +43,6 @@ namespace hy {
         /// Default constructor for block. Block does not own memory.
         explicit blk() : m_owner(false) { }
 
-        /// Allocate a block of memory. Block owns memory.
-        explicit blk(const std::size_t size, const bool zero = false) {
-            allocate(size, zero);
-        }
-
         /// Wraps an existing block of memory. Block does not own memory.
         explicit blk(const ptr base, const std::size_t size = 0)
             : base(base.p), size(size), m_owner(false) { }

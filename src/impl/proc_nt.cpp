@@ -29,6 +29,26 @@ namespace {
 
         return protection;
     }
+
+    constexpr hy::mem_mode get_mem_mode(const ULONG protection) {
+        constexpr hy::mem_mode modes[] = {
+            hy::mem_mode::none,
+            hy::mem_mode::read,
+            hy::mem_mode::read | hy::mem_mode::write,
+            hy::mem_mode::read | hy::mem_mode::write,
+            hy::mem_mode::exec,
+            hy::mem_mode::read | hy::mem_mode::exec,
+            hy::mem_mode::read | hy::mem_mode::write | hy::mem_mode::exec,
+            hy::mem_mode::read | hy::mem_mode::write | hy::mem_mode::exec
+        };
+
+        auto mode = modes[std::countr_zero(protection & 0xFF)];
+
+        if (protection & PAGE_GUARD)
+            mode |= hy::mem_mode::guard;
+
+        return mode;
+    }
 }
 
 namespace hy::shim {
@@ -169,16 +189,19 @@ namespace hy::shim {
         return bytes_read;
     }
 
-    bool proc::mm_protect(const ptr remote_base, std::size_t size, const mem_mode mode) {
+    mem_mode proc::mm_protect(const ptr remote_base, std::size_t size, const mem_mode mode) {
         auto base = remote_base.u;
         auto protection = get_protection(mode);
-        return NT_SUCCESS(nt::last_status = NtProtectVirtualMemory(
+
+        if (!NT_SUCCESS(nt::last_status = NtProtectVirtualMemory(
             hnd,
             &base,
             &size,
             protection,
             &protection
-        ));
+        ))) return mem_mode::none;
+
+        return get_mem_mode(protection);
     }
 
     blk proc::mm_alloc(const ptr remote_base, std::size_t size, const mem_mode mode) {

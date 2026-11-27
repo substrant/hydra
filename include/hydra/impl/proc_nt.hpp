@@ -54,7 +54,7 @@ namespace hy::shim {
 
         std::size_t mm_read(ptr local_dst, ptr remote_src, std::size_t size);
         std::size_t mm_write(ptr remote_dst, ptr local_src, std::size_t size);
-        bool mm_protect(ptr remote_base, std::size_t size, mem_mode mode);
+        mem_mode mm_protect(ptr remote_base, std::size_t size, mem_mode mode);
         blk mm_alloc(ptr remote_base, std::size_t size, mem_mode mode);
         bool mm_free(ptr remote_base);
     };

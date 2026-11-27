@@ -46,7 +46,7 @@ namespace hy {
             return m_impl.mm_write(remote_dst, local_src, size);
         }
 
-        bool mm_protect(const ptr remote_base, const std::size_t size, const mem_mode mode) {
+        mem_mode mm_protect(const ptr remote_base, const std::size_t size, const mem_mode mode) {
             return m_impl.mm_protect(remote_base, size, mode);
         }
 

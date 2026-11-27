@@ -28,7 +28,7 @@ namespace hy::impl {
         { impl.mod_enum(owner) } -> std::same_as<std::generator<mod&>>;
         { impl.mm_read(address, address, size) } -> std::same_as<std::size_t>;
         { impl.mm_write(address, address, size) } -> std::same_as<std::size_t>;
-        { impl.mm_protect(address, size, mode) } -> std::same_as<bool>;
+        { impl.mm_protect(address, size, mode) } -> std::same_as<mem_mode>;
         { impl.mm_alloc(address, size, mode) } -> std::same_as<blk>;
         { impl.mm_free(address) } -> std::same_as<bool>;
     };

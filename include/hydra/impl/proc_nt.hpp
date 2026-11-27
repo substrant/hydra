@@ -5,6 +5,8 @@
 #include <hydra/nt/hnd.hpp>
 #include <hydra/nt/err.hpp>
 
+#include <hydra/mod.hpp>
+
 #include <string>
 #include <type_traits>
 
@@ -48,7 +50,7 @@ namespace hy::shim {
 
         [[nodiscard]] const nt::hnd& handle() const { return hnd; }
 
-        std::generator<hy::img&> mod_enum(hy::proc& owner);
+        std::generator<mod&> mod_enum(hy::proc& owner);
 
         std::size_t mm_read(ptr local_dst, ptr remote_src, std::size_t size);
         std::size_t mm_write(ptr remote_dst, ptr local_src, std::size_t size);

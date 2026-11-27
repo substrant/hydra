@@ -81,8 +81,7 @@ namespace hy::shim {
     }
 
     std::optional<std::size_t> img::resolve_rva(
-        hy::img& owner,
-        const DWORD rva,
+        hy::img& owner, const DWORD rva,
         const std::vector<seg>& segments
     ) {
         if (owner.m_state != img_state::flat)

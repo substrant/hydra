@@ -105,11 +105,7 @@ namespace hy::shim {
         IMAGE_DOS_HEADER m_dos{};
         IMAGE_NT_HEADERS m_nt{};
 
-        std::optional<std::size_t> resolve_rva(
-            hy::img& owner,
-            DWORD rva,
-            const std::vector<seg>& segments
-        );
+        std::optional<std::size_t> resolve_rva(hy::img& owner, DWORD rva, const std::vector<seg>& segments);
 
         std::optional<std::string> read_string(hy::img& owner, std::size_t offset);
 

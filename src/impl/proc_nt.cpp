@@ -3,7 +3,6 @@
 #ifdef HY_OS_NT
 
 #include <hydra/impl/proc_nt.hpp>
-#include <hydra/img.hpp>
 #include <hydra/nt/err.hpp>
 
 #include "hydra/procstm.hpp"
@@ -84,7 +83,7 @@ namespace hy::shim {
         return claim();
     }
 
-    std::generator<hy::img&> proc::mod_enum(hy::proc& owner) {
+    std::generator<mod&> proc::mod_enum(hy::proc& owner) {
         PROCESS_BASIC_INFORMATION info;
         ptr ldr_addr;
 
@@ -133,7 +132,7 @@ namespace hy::shim {
             mm_read(name_ws.data(), ldr_entry.t.BaseDllName.Buffer, ldr_entry.t.BaseDllName.Length);
 
             procstm stm(owner, blk{ ldr_entry.t.DllBase, ldr_entry.t.SizeOfImage });
-            hy::img mod(nt::unicode_to_string(name_ws), std::move(stm), img_state::mapped);
+            mod mod(nt::unicode_to_string(name_ws), std::move(stm), img_state::mapped);
 
             mod.parse();
             co_yield mod;

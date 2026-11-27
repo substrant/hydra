@@ -24,18 +24,14 @@ namespace hy {
         friend class shim::img;
 
     public:
-        const std::string name{};
-
-        explicit img(const std::string& name, stm& stream, const img_state state) :
+        explicit img(stm& stream, const img_state state) :
             m_stream(&stream),
-            m_state(state),
-            name(name) { }
+            m_state(state) { }
 
-        explicit img(const std::string& name, stm&& stream, const img_state state) :
+        explicit img(stm&& stream, const img_state state) :
             m_owned_stream(stream.clone_move()),
             m_stream(m_owned_stream.get()),
-            m_state(state),
-            name(name) { }
+            m_state(state) { }
 
         err parse(const img_state state = img_state::inherit) {
             return m_impl.parse(*this, state);
@@ -75,7 +71,7 @@ namespace hy {
 
         std::expected<seg, err> segment(std::string_view name);
 
-        err reloc(ptr new_base) {
+        err reloc(const ptr new_base) {
             return m_impl.reloc(*this, new_base);
         }
     };

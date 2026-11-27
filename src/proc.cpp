@@ -13,18 +13,18 @@
 namespace hy {
     std::generator<pid_t> proc::find_by_mod(const std::string name) {
         const nt::unicode_string target(name);
-        if (!NT_SUCCESS(nt::err = target.status()))
+        if (!NT_SUCCESS(nt::last_status = target.status()))
             co_return;
 
         ULONG size = 0;
-        nt::err = NtQuerySystemInformation(
+        nt::last_status = NtQuerySystemInformation(
             SystemProcessInformation,
             nullptr,
             0,
             &size
         );
 
-        if (nt::err != STATUS_INFO_LENGTH_MISMATCH)
+        if (nt::last_status != STATUS_INFO_LENGTH_MISMATCH)
             co_return;
 
         std::vector<std::byte> buffer;
@@ -32,20 +32,20 @@ namespace hy {
             buffer.resize(size);
 
             ULONG required_size = 0;
-            nt::err = NtQuerySystemInformation(
+            nt::last_status = NtQuerySystemInformation(
                 SystemProcessInformation,
                 buffer.data(),
                 size,
                 &required_size
             );
 
-            if (nt::err != STATUS_INFO_LENGTH_MISMATCH)
+            if (nt::last_status != STATUS_INFO_LENGTH_MISMATCH)
                 break;
 
             size = std::max(required_size, size * 2);
         }
 
-        if (!NT_SUCCESS(nt::err))
+        if (!NT_SUCCESS(nt::last_status))
             co_return;
 
         auto* info = reinterpret_cast<SYSTEM_PROCESS_INFORMATION*>(buffer.data());
@@ -64,10 +64,10 @@ namespace hy {
 
     std::generator<pid_t> proc::find_by_window(const std::string name) {
         const nt::unicode_string target(name);
-        if (!NT_SUCCESS(nt::err = target.status()))
+        if (!NT_SUCCESS(nt::last_status = target.status()))
             co_return;
 
-        nt::err = STA_SUCCESS;
+        nt::last_status = STA_SUCCESS;
 
         HWND after = nullptr;
         for (;;) {

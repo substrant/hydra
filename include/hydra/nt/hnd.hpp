@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <utility>
 
 #include <hydra/dtl.hpp>
 #include <hydra/ost.hpp>
@@ -42,6 +43,22 @@ namespace hy::dtl {
 
         explicit impl_hnd(const type handle, const bool no_dispose = false) : value(handle), m_owner(!no_dispose) { }
 
+        impl_hnd(impl_hnd&& other) noexcept
+            : value(std::exchange(other.value, nullptr)),
+            m_owner(std::exchange(other.m_owner, false)) {
+        }
+
+        impl_hnd& operator=(impl_hnd&& other) noexcept {
+            if (this != &other) {
+                close();
+
+                value = std::exchange(other.value, nullptr);
+                m_owner = std::exchange(other.m_owner, false);
+            }
+
+            return *this;
+        }
+
         [[nodiscard]] bool not_null() const { return value != nullptr; }
 
         ACCESS_MASK access() {
@@ -75,6 +92,8 @@ namespace hy::dtl {
         }
 
         type operator*() const { return value; }
+
+        type* operator&() noexcept { return std::addressof(value); }
 
         operator type() const { return value; } // NOLINT: Expected implicit conversion
 

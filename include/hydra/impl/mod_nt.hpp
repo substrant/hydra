@@ -74,5 +74,7 @@ namespace hy::shim {
         std::size_t calc_size(hy::mod& owner, mod_state state);
 
         std::generator<seg> segments(hy::mod& owner, err* error);
+
+        err reloc(hy::mod& owner, ptr new_base);
     };
 }

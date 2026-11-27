@@ -10,7 +10,7 @@
 int main() {
     hy::proc target;
     if (hy::proc::open_hnd(NtCurrentProcess(), &target) != hy::STA_SUCCESS) {
-        std::cerr << "failed to open current process: " << std::hex << hy::nt::err << '\n';
+        std::cerr << "failed to open current process: " << std::hex << hy::nt::last_status << '\n';
         return 1;
     }
 

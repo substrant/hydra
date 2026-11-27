@@ -35,32 +35,32 @@ namespace {
 namespace hy::shim {
     err proc::claim() {
         // Missing process ID
-        if (m_hnd && !m_pid.nt) {
+        if (hnd && !pid.nt) {
             PROCESS_BASIC_INFORMATION pbi;
             ULONG ret_len;
 
-            if (!NT_SUCCESS(nt::err = NtQueryInformationProcess(
-                m_hnd,
+            if (!NT_SUCCESS(nt::last_status = NtQueryInformationProcess(
+                hnd,
                 ProcessBasicInformation,
                 &pbi,
                 sizeof(pbi),
                 &ret_len
             ))) return ERR_NATIVE_ERROR;
 
-            m_pid.nt = pbi.UniqueProcessId;
+            pid.nt = pbi.UniqueProcessId;
         }
 
         // Missing process handle
-        else if (m_pid.nt && !m_hnd) {
+        else if (pid.nt && !hnd) {
             CLIENT_ID cid;
-            cid.UniqueProcess = m_pid.nt;
+            cid.UniqueProcess = pid.nt;
             cid.UniqueThread = nullptr;
 
             OBJECT_ATTRIBUTES attr;
             InitializeObjectAttributes(&attr, nullptr, 0, nullptr, nullptr);
 
-            if (!NT_SUCCESS(nt::err = NtOpenProcess(
-                &m_hnd.value,
+            if (!NT_SUCCESS(nt::last_status = NtOpenProcess(
+                &hnd.value,
                 PROCESS_ALL_ACCESS,
                 &attr,
                 &cid
@@ -75,12 +75,12 @@ namespace hy::shim {
     }
 
     err proc::open_pid(const pid_t pid) {
-        m_pid = pid;
+        this->pid = pid;
         return claim();
     }
 
     err proc::open_hnd(const HANDLE handle) {
-        m_hnd.reset(handle, true);
+        hnd.reset(handle, true);
         return claim();
     }
 
@@ -93,8 +93,8 @@ namespace hy::shim {
             LDR_DATA_TABLE_ENTRY t;
         } ldr_entry;
         
-        if (!NT_SUCCESS(nt::err = NtQueryInformationProcess(
-            m_hnd,
+        if (!NT_SUCCESS(nt::last_status = NtQueryInformationProcess(
+            hnd,
             ProcessBasicInformation,
             &info,
             sizeof(info),
@@ -106,7 +106,7 @@ namespace hy::shim {
             static_cast<ptr>(info.PebBaseAddress) + offsetof(PEB, Ldr),
             sizeof(ldr_addr)
         ) != sizeof(ldr_addr)) {
-            nt::err = STA_PARTIAL_READ;
+            nt::last_status = STA_PARTIAL_READ;
             co_return;
         }
 
@@ -115,14 +115,14 @@ namespace hy::shim {
             ldr_addr + offsetof(PEB_LDR_DATA, InLoadOrderModuleList),
             sizeof(ldr_addr)
         ) != sizeof(ldr_addr)) {
-            nt::err = STA_PARTIAL_READ;
+            nt::last_status = STA_PARTIAL_READ;
             co_return;
         }
 
         ptr head = ldr_addr;
         for (;;) {
             if (mm_read(ptr(&ldr_entry), ldr_addr, sizeof(ldr_entry)) != sizeof(ldr_entry)) {
-                nt::err = STA_PARTIAL_READ;
+                nt::last_status = STA_PARTIAL_READ;
                 co_return;
             }
 
@@ -145,8 +145,8 @@ namespace hy::shim {
     std::size_t proc::mm_read(const ptr local_dst, const ptr remote_src, const std::size_t size) {
         SIZE_T bytes_read = 0;
             
-        nt::err = NtReadVirtualMemory(
-            m_hnd,
+        nt::last_status = NtReadVirtualMemory(
+            hnd,
             remote_src,
             local_dst,
             size,
@@ -159,8 +159,8 @@ namespace hy::shim {
     std::size_t proc::mm_write(const ptr remote_dst, const ptr local_src, const std::size_t size) {
         SIZE_T bytes_read = 0;
 
-        nt::err = NtWriteVirtualMemory(
-            m_hnd,
+        nt::last_status = NtWriteVirtualMemory(
+            hnd,
             remote_dst,
             local_src,
             size,
@@ -172,8 +172,8 @@ namespace hy::shim {
 
     bool proc::mm_protect(const ptr remote_base, std::size_t size, const mem_mode mode) {
         auto protection = get_protection(mode);
-        return NT_SUCCESS(nt::err = NtProtectVirtualMemory(
-            m_hnd,
+        return NT_SUCCESS(nt::last_status = NtProtectVirtualMemory(
+            hnd,
             remote_base,
             &size,
             protection,
@@ -184,8 +184,8 @@ namespace hy::shim {
     blk proc::mm_alloc(const ptr remote_base, std::size_t size, const mem_mode mode) {
         const auto protection = get_protection(mode);
         
-        if (!NT_SUCCESS(nt::err = NtAllocateVirtualMemory(
-            m_hnd,
+        if (!NT_SUCCESS(nt::last_status = NtAllocateVirtualMemory(
+            hnd,
             remote_base,
             0,
             &size,
@@ -198,8 +198,8 @@ namespace hy::shim {
 
     bool proc::mm_free(const ptr remote_base) {
         std::size_t size = 0;
-        return NT_SUCCESS(nt::err = NtFreeVirtualMemory(
-            m_hnd,
+        return NT_SUCCESS(nt::last_status = NtFreeVirtualMemory(
+            hnd,
             remote_base,
             &size,
             MEM_RELEASE

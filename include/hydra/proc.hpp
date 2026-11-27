@@ -28,7 +28,7 @@ namespace hy {
         static std::generator<pid_t> find_by_mod(std::string name);
         static std::generator<pid_t> find_by_window(std::string name);
 
-        [[nodiscard]] HANDLE native_handle() const { return m_impl.native_handle(); }
+        operator HANDLE() const { return m_impl.handle(); }
 #endif
 
         std::generator<mod&> mod_enum() { return m_impl.mod_enum(*this); }

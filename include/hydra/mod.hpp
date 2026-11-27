@@ -58,6 +58,10 @@ namespace hy {
         }
 
         std::expected<seg, err> segment(std::string_view name);
+
+        err reloc(ptr new_base) {
+            return m_impl.reloc(*this, new_base);
+        }
     };
 
     static_assert(impl::ModImpl<shim::mod>);

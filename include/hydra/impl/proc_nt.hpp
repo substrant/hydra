@@ -11,7 +11,7 @@
 namespace hy {
     struct pid_t {
         union {
-            HANDLE nt;
+            mutable HANDLE nt;
             DWORD win32;
         };
 
@@ -35,18 +35,18 @@ namespace hy {
 
 namespace hy::shim {
     class proc {
-        pid_t m_pid;
-        nt::hnd m_hnd;
-
         err claim();
         
     public:
+        pid_t pid;
+        nt::hnd hnd;
+
         proc() = default;
 
         err open_pid(pid_t pid);
         err open_hnd(HANDLE handle);
 
-        [[nodiscard]] HANDLE native_handle() const { return m_hnd; }
+        [[nodiscard]] const nt::hnd& handle() const { return hnd; }
 
         std::generator<hy::mod&> mod_enum(hy::proc& owner);
 

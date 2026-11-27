@@ -310,7 +310,7 @@ namespace hy::shim {
         }
     }
 
-    err img::reloc(hy::img& owner, ptr new_base) {
+    err img::reloc(hy::img& owner, ptr new_base, const reloc_writer& writer) {
         ptr old_base = m_nt.OptionalHeader.ImageBase;
 
         if (old_base == new_base)
@@ -318,7 +318,6 @@ namespace hy::shim {
 
         auto& stream = *owner.m_stream;
 
-        // Preserve stream state.
         struct guard {
             stm& stream;
             std::size_t position;
@@ -332,7 +331,6 @@ namespace hy::shim {
 
         stream.mode = stm_mode::absolute;
 
-        // Replace with the appropriate Hydra error constant.
         constexpr auto failure = static_cast<err>(-1);
 
         if (owner.m_state != img_state::mapped)
@@ -343,8 +341,7 @@ namespace hy::shim {
         if (opt.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_BASERELOC)
             return failure;
 
-        const auto& dir =
-            opt.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+        const auto& dir = opt.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
 
         if (!dir.VirtualAddress || !dir.Size)
             return failure;
@@ -357,17 +354,18 @@ namespace hy::shim {
             stream.seek(stm_origin::begin, static_cast<std::ptrdiff_t>(offset));
 
             return stream.read(
-                reinterpret_cast<std::int8_t*>(&value),
-                sizeof(T)
+                reinterpret_cast<std::int8_t*>(&value), sizeof(T)
             ) == sizeof(T);
         };
 
         const auto write = [&]<typename T>(std::size_t offset, const T & value) {
+            if (writer)
+                return writer(owner.base + offset, &value, sizeof(T));
+
             stream.seek(stm_origin::begin, static_cast<std::ptrdiff_t>(offset));
 
             return stream.write(
-                reinterpret_cast<const std::int8_t*>(&value),
-                sizeof(T)
+                reinterpret_cast<const std::int8_t*>(&value), sizeof(T)
             ) == sizeof(T);
         };
 
@@ -410,9 +408,7 @@ namespace hy::shim {
 
                 const auto type = entry >> 12;
                 const auto offset = entry & 0xFFF;
-
-                const auto rva =
-                    static_cast<std::size_t>(block.VirtualAddress) + offset;
+                const auto rva = static_cast<std::size_t>(block.VirtualAddress) + offset;
 
                 switch (type) {
                 case IMAGE_REL_BASED_ABSOLUTE:

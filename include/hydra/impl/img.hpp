@@ -14,6 +14,8 @@ namespace hy {
         inherit = -1
     };
 
+    using reloc_writer = std::function<bool(ptr, const void*, std::size_t)>;
+
     struct seg;
     struct imp;
     struct exp;

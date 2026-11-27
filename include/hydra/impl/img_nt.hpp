@@ -120,6 +120,6 @@ namespace hy::shim {
 
         std::generator<exp> exports(hy::img& owner, err* error);
 
-        err reloc(hy::img& owner, ptr new_base);
+        err reloc(hy::img& owner, ptr new_base, const reloc_writer& writer);
     };
 }

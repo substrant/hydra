@@ -31,7 +31,7 @@ namespace hy {
         operator HANDLE() const { return m_impl.handle(); }
 #endif
 
-        std::generator<mod&> mod_enum() { return m_impl.mod_enum(*this); }
+        std::generator<img&> mod_enum() { return m_impl.mod_enum(*this); }
 
         std::size_t mm_read(const ptr local_dst, const ptr remote_src, const std::size_t size) {
             return m_impl.mm_read(local_dst, remote_src, size);

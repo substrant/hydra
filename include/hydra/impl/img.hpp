@@ -7,7 +7,7 @@
 #include <generator>
 
 namespace hy {
-    enum class mod_state : std::int8_t {
+    enum class img_state : std::int8_t {
         header = 0,
         flat,
         mapped,
@@ -17,15 +17,15 @@ namespace hy {
     struct seg;
     struct imp;
     struct exp;
-    class mod;
+    class img;
 }
 
 namespace hy::impl {
     template <class T>
-    concept ModImpl = std::default_initializable<T> && requires(
+    concept ImgImpl = std::default_initializable<T> && requires(
         T& impl,
-        hy::mod& owner,
-        const mod_state state,
+        hy::img& owner,
+        const img_state state,
         err* error
     ) {
         { impl.parse(owner, state) } -> std::same_as<err>;

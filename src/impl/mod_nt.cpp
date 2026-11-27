@@ -2,10 +2,10 @@
 
 #ifdef HY_OS_NT
 
-#include <hydra/mod.hpp>
+#include <hydra/img.hpp>
 
 namespace hy::shim {
-    err mod::parse(hy::mod& owner, mod_state state) {
+    err img::parse(hy::img& owner, img_state state) {
         owner.base = owner.m_stream->seek(stm_origin::begin);
 
         if (owner.m_stream->read(&m_dos) != sizeof(m_dos))
@@ -29,13 +29,13 @@ namespace hy::shim {
         return STA_SUCCESS;
     }
 
-    std::size_t mod::calc_size(hy::mod& owner, mod_state state) {
-        if (state == mod_state::inherit)
+    std::size_t img::calc_size(hy::img& owner, img_state state) {
+        if (state == img_state::inherit)
             state = owner.m_state;
 
         err error = STA_SUCCESS; // todo
 
-        if (state == mod_state::header) {
+        if (state == img_state::header) {
             auto generator = segments(owner, &error);
             const auto first_it = generator.begin();
             if (error != STA_SUCCESS) return sizeof(m_dos) + sizeof(m_nt);
@@ -54,7 +54,7 @@ namespace hy::shim {
         }
     }
 
-    std::generator<seg> mod::segments(hy::mod& owner, err* error) {
+    std::generator<seg> img::segments(hy::img& owner, err* error) {
         const auto count = m_nt.FileHeader.NumberOfSections;
         if (count == 0) {
             if (error) *error = STA_PARTIAL_READ;
@@ -80,32 +80,32 @@ namespace hy::shim {
         }
     }
 
-    std::optional<std::size_t> mod::resolve_rva(
-        hy::mod& owner,
+    std::optional<std::size_t> img::resolve_rva(
+        hy::img& owner,
         const DWORD rva,
         const std::vector<seg>& segments
     ) {
-        if (owner.m_state != mod_state::flat)
+        if (owner.m_state != img_state::flat)
             return rva;
 
         if (rva < m_nt.OptionalHeader.SizeOfHeaders)
             return rva;
 
         for (const auto& segment : segments) {
-            const auto virtual_base = segment.calc_base(mod_state::mapped, owner.base) - owner.base;
-            const auto virtual_size = segment.calc_size(mod_state::mapped);
+            const auto virtual_base = segment.calc_base(img_state::mapped, owner.base) - owner.base;
+            const auto virtual_size = segment.calc_size(img_state::mapped);
 
             if (rva < virtual_base || rva >= virtual_base + virtual_size)
                 continue;
 
-            const auto physical_base = segment.calc_base(mod_state::flat, owner.base) - owner.base;
+            const auto physical_base = segment.calc_base(img_state::flat, owner.base) - owner.base;
             return physical_base + (rva - virtual_base);
         }
 
         return std::nullopt;
     }
 
-    std::optional<std::string> mod::read_string(hy::mod& owner, const std::size_t offset) {
+    std::optional<std::string> img::read_string(hy::img& owner, const std::size_t offset) {
         if (offset >= owner.size)
             return std::nullopt;
 
@@ -126,7 +126,7 @@ namespace hy::shim {
         return std::nullopt;
     }
 
-    std::generator<imp> mod::imports(hy::mod& owner, err* error) {
+    std::generator<imp> img::imports(hy::img& owner, err* error) {
         if (m_nt.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_IMPORT)
             co_return;
 
@@ -221,7 +221,7 @@ namespace hy::shim {
         }
     }
 
-    std::generator<exp> mod::exports(hy::mod& owner, err* error) {
+    std::generator<exp> img::exports(hy::img& owner, err* error) {
         if (m_nt.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_EXPORT)
             co_return;
 
@@ -311,7 +311,7 @@ namespace hy::shim {
         }
     }
 
-    err mod::reloc(hy::mod& owner, ptr new_base) {
+    err img::reloc(hy::img& owner, ptr new_base) {
         ptr old_base = m_nt.OptionalHeader.ImageBase;
 
         if (old_base == new_base)
@@ -336,7 +336,7 @@ namespace hy::shim {
         // Replace with the appropriate Hydra error constant.
         constexpr auto failure = static_cast<err>(-1);
 
-        if (owner.m_state != mod_state::mapped)
+        if (owner.m_state != img_state::mapped)
             return failure;
 
         const auto& opt = m_nt.OptionalHeader;

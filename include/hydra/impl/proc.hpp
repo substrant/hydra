@@ -9,7 +9,7 @@
 
 namespace hy {
     struct pid_t;
-    class mod;
+    class img;
     class proc;
 }
 
@@ -24,7 +24,7 @@ namespace hy::impl {
         const mem_mode mode
     ) {
         { impl.open_pid(pid) } -> std::same_as<err>;
-        { impl.mod_enum(owner) } -> std::same_as<std::generator<hy::mod&>>;
+        { impl.mod_enum(owner) } -> std::same_as<std::generator<hy::img&>>;
         { impl.mm_read(address, address, size) } -> std::same_as<std::size_t>;
         { impl.mm_write(address, address, size) } -> std::same_as<std::size_t>;
         { impl.mm_protect(address, size, mode) } -> std::same_as<bool>;

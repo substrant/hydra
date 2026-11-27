@@ -1,6 +1,6 @@
 #pragma once
 
-#include <hydra/impl/mod.hpp>
+#include <hydra/impl/img.hpp>
 
 #include <hydra/blk.hpp>
 #include <hydra/mem.hpp>
@@ -20,7 +20,7 @@ namespace hy {
         mem_mode mode;
 
     protected:
-        ptr image_base;
+        ptr img_base;
 
         std::size_t physical_offset;
         std::size_t virtual_offset;
@@ -29,16 +29,16 @@ namespace hy {
         std::size_t virtual_size;
 
     public:
-        inline std::size_t calc_base(const mod_state state, ptr base = -1) const {
-            if (base == -1) base = image_base;
-            return base + (state == mod_state::flat ? physical_offset : virtual_offset);
+        inline std::size_t calc_base(const img_state state, ptr base = -1) const {
+            if (base == -1) base = img_base;
+            return base + (state == img_state::flat ? physical_offset : virtual_offset);
         }
         
-        inline std::size_t calc_size(const mod_state state) const {
-            return state == mod_state::flat ? physical_size : virtual_size;
+        inline std::size_t calc_size(const img_state state) const {
+            return state == img_state::flat ? physical_size : virtual_size;
         }
 
-        explicit seg(const mod_state state, const ptr image_base, const IMAGE_SECTION_HEADER& header) : image_base(image_base) {
+        explicit seg(const img_state state, const ptr image_base, const IMAGE_SECTION_HEADER& header) : img_base(image_base) {
             mode = mem_mode::none;
 
             physical_offset = header.PointerToRawData;
@@ -101,29 +101,29 @@ namespace hy {
 }
 
 namespace hy::shim {
-    class mod {
+    class img {
         IMAGE_DOS_HEADER m_dos{};
         IMAGE_NT_HEADERS m_nt{};
 
         std::optional<std::size_t> resolve_rva(
-            hy::mod& owner,
+            hy::img& owner,
             DWORD rva,
             const std::vector<seg>& segments
         );
 
-        std::optional<std::string> read_string(hy::mod& owner, std::size_t offset);
+        std::optional<std::string> read_string(hy::img& owner, std::size_t offset);
 
     public:
-        err parse(hy::mod& owner, mod_state state);
+        err parse(hy::img& owner, img_state state);
 
-        std::size_t calc_size(hy::mod& owner, mod_state state);
+        std::size_t calc_size(hy::img& owner, img_state state);
 
-        std::generator<seg> segments(hy::mod& owner, err* error);
+        std::generator<seg> segments(hy::img& owner, err* error);
 
-        std::generator<imp> imports(hy::mod& owner, err* error);
+        std::generator<imp> imports(hy::img& owner, err* error);
 
-        std::generator<exp> exports(hy::mod& owner, err* error);
+        std::generator<exp> exports(hy::img& owner, err* error);
 
-        err reloc(hy::mod& owner, ptr new_base);
+        err reloc(hy::img& owner, ptr new_base);
     };
 }

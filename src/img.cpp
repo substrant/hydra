@@ -1,7 +1,7 @@
-#include <hydra/mod.hpp>
+#include <hydra/img.hpp>
 
 namespace hy {
-    std::expected<seg, err> mod::segment(std::string_view name) {
+    std::expected<seg, err> img::segment(std::string_view name) {
         auto error = STA_PARTIAL_READ;
         auto generator = segments(&error);
 

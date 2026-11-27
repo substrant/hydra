@@ -355,7 +355,7 @@ namespace hy::shim {
             static_cast<std::uint64_t>(old_base);
 
         const auto read = [&]<typename T>(std::size_t offset, T & value) {
-            stream.position = offset;
+            stream.seek(stm_origin::begin, static_cast<std::ptrdiff_t>(offset));
 
             return stream.read(
                 reinterpret_cast<std::int8_t*>(&value),
@@ -364,7 +364,7 @@ namespace hy::shim {
         };
 
         const auto write = [&]<typename T>(std::size_t offset, const T & value) {
-            stream.position = offset;
+            stream.seek(stm_origin::begin, static_cast<std::ptrdiff_t>(offset));
 
             return stream.write(
                 reinterpret_cast<const std::int8_t*>(&value),

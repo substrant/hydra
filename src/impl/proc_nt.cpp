@@ -25,7 +25,7 @@ namespace {
         const auto rwx = mode & (hy::mem_mode::read | hy::mem_mode::write | hy::mem_mode::exec);
         ULONG protection = protection_map[static_cast<std::uint8_t>(rwx)];
 
-        if ((mode & hy::mem_mode::guard) != 0)
+        if ((mode & hy::mem_mode::guard) != hy::mem_mode::none)
             protection |= PAGE_GUARD;
 
         return protection;
@@ -171,10 +171,11 @@ namespace hy::shim {
     }
 
     bool proc::mm_protect(const ptr remote_base, std::size_t size, const mem_mode mode) {
+        auto base = remote_base.u;
         auto protection = get_protection(mode);
         return NT_SUCCESS(nt::last_status = NtProtectVirtualMemory(
             hnd,
-            remote_base,
+            &base,
             &size,
             protection,
             &protection

@@ -7,7 +7,7 @@
 #include <generator>
 
 namespace hy {
-    enum class mod_state : std::uint8_t {
+    enum class mod_state : std::int8_t {
         header = 0,
         flat,
         mapped,

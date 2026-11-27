@@ -15,7 +15,7 @@
 #include <string_view>
 
 namespace hy {
-    class img final : public blk {
+    class img : public blk {
         std::unique_ptr<stm> m_owned_stream;
         stm* m_stream;
         img_state m_state;

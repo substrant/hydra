@@ -8,8 +8,7 @@ namespace hy {
     public:
         const std::string name;
 
-        template <typename... Args>
-        explicit mod(std::string name, Args&&... args)
-            : img(std::forward<Args>(args)...), name(std::move(name)) {}
+        explicit mod(std::string name, img&& image)
+            : img(std::move(image)), name(std::move(name)) {}
     };
 }

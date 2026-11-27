@@ -9,8 +9,10 @@
 #include <hydra/err.hpp>
 
 #include <cstring>
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace hy {
     struct seg : blk {
@@ -61,6 +63,41 @@ namespace hy {
             name = std::string(segment_name, strnlen(segment_name, sizeof(segment_name)));
         }
     };
+
+    struct imp : blk {
+        const std::string module;
+        const std::optional<std::string> name;
+        const std::optional<std::uint16_t> ordinal;
+
+        explicit imp(
+            const ptr base,
+            const std::size_t size,
+            std::string module,
+            std::optional<std::string> name,
+            const std::optional<std::uint16_t> ordinal
+        ) :
+            blk(base, size),
+            module(std::move(module)),
+            name(std::move(name)),
+            ordinal(ordinal) { }
+    };
+
+    struct exp : blk {
+        const std::optional<std::string> name;
+        const std::uint32_t ordinal;
+        const std::optional<std::string> forwarder;
+
+        explicit exp(
+            const ptr base,
+            std::optional<std::string> name,
+            const std::uint32_t ordinal,
+            std::optional<std::string> forwarder
+        ) :
+            blk(base),
+            name(std::move(name)),
+            ordinal(ordinal),
+            forwarder(std::move(forwarder)) { }
+    };
 }
 
 namespace hy::shim {
@@ -68,12 +105,24 @@ namespace hy::shim {
         IMAGE_DOS_HEADER m_dos{};
         IMAGE_NT_HEADERS m_nt{};
 
+        std::optional<std::size_t> resolve_rva(
+            hy::mod& owner,
+            DWORD rva,
+            const std::vector<seg>& segments
+        );
+
+        std::optional<std::string> read_string(hy::mod& owner, std::size_t offset);
+
     public:
         err parse(hy::mod& owner, mod_state state);
 
         std::size_t calc_size(hy::mod& owner, mod_state state);
 
         std::generator<seg> segments(hy::mod& owner, err* error);
+
+        std::generator<imp> imports(hy::mod& owner, err* error);
+
+        std::generator<exp> exports(hy::mod& owner, err* error);
 
         err reloc(hy::mod& owner, ptr new_base);
     };

@@ -57,6 +57,22 @@ namespace hy {
             return segments(nullptr);
         }
 
+        std::generator<imp> imports(err* error) {
+            return m_impl.imports(*this, error);
+        }
+
+        inline std::generator<imp> imports() {
+            return imports(nullptr);
+        }
+
+        std::generator<exp> exports(err* error) {
+            return m_impl.exports(*this, error);
+        }
+
+        inline std::generator<exp> exports() {
+            return exports(nullptr);
+        }
+
         std::expected<seg, err> segment(std::string_view name);
 
         err reloc(ptr new_base) {

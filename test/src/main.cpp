@@ -40,7 +40,7 @@ int main() {
 
     std::size_t module_count = 0;
     for (const auto& module : target.mod_enum()) {
-        if (!module.base || !module.size || module.name.empty()) {
+        if (!module.base || !module.size || module.name.value_or(std::string()).empty()) {
             std::cerr << "failed to parse a current process module\n";
             return 1;
         }

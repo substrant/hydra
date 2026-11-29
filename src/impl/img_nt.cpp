@@ -109,17 +109,24 @@ namespace hy::shim {
             return std::nullopt;
 
         std::string result;
+        char buffer[256];
+
         owner.m_stream->seek(stm_origin::begin, offset);
 
-        for (auto remaining = owner.size - offset; remaining; --remaining) {
-            char value;
-            if (owner.m_stream->read(&value) != sizeof(value))
+        for (auto remaining = owner.size - offset; remaining;) {
+            const auto count = std::min(remaining, sizeof(buffer));
+            const auto bytes = owner.m_stream->read(reinterpret_cast<int8_t*>(buffer), count);
+
+            if (!bytes)
                 return std::nullopt;
 
-            if (!value)
+            const auto end = std::find(buffer, buffer + bytes, '\0');
+            result.append(buffer, end);
+
+            if (end != buffer + bytes)
                 return result;
 
-            result.push_back(value);
+            remaining -= bytes;
         }
 
         return std::nullopt;

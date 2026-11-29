@@ -71,6 +71,7 @@ namespace hy {
 
         std::expected<seg, err> segment(std::string_view name);
 
+        // todo: this implementation is bad
         err reloc(const ptr new_base, const reloc_writer& writer = {}) {
             return m_impl.reloc(*this, new_base, writer);
         }

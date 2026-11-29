@@ -205,18 +205,19 @@ namespace hy::shim {
     }
 
     blk proc::mm_alloc(const ptr remote_base, std::size_t size, const mem_mode mode) {
+        auto base = remote_base.u;
         const auto protection = get_protection(mode);
         
         if (!NT_SUCCESS(nt::last_status = NtAllocateVirtualMemory(
             hnd,
-            remote_base,
+            &base,
             0,
             &size,
             MEM_COMMIT | MEM_RESERVE,
             protection
         ))) return blk(0);
 
-        return remote_base;
+        return blk(base, size);
     }
 
     bool proc::mm_free(const ptr remote_base) {

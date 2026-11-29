@@ -18,6 +18,7 @@ namespace hy {
 
     struct seg;
     struct imp;
+    class imp_desc;
     struct exp;
     class img;
 }
@@ -31,8 +32,12 @@ namespace hy::impl {
         err* error
     ) {
         { impl.parse(owner, state) } -> std::same_as<err>;
+        { impl.set_entry_point(owner, std::uint32_t{}) } -> std::same_as<err>;
+        { impl.commit(owner) } -> std::same_as<err>;
+        { impl.clear_tls_callbacks(owner) } -> std::same_as<err>;
         { impl.segments(owner, error) } -> std::same_as<std::generator<hy::seg>>;
         { impl.imports(owner, error) } -> std::same_as<std::generator<hy::imp>>;
+        { impl.import_descriptors(owner, error) } -> std::same_as<std::generator<hy::imp_desc>>;
         { impl.exports(owner, error) } -> std::same_as<std::generator<hy::exp>>;
         { impl.calc_size(owner, state) } -> std::same_as<std::size_t>;
     };

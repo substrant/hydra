@@ -4,29 +4,93 @@
 
 #include <hydra/img.hpp>
 
+#include <limits>
+
 namespace hy::shim {
     err img::parse(hy::img& owner, img_state state) {
         owner.base = owner.m_stream->seek(stm_origin::begin);
 
-        if (owner.m_stream->read(&m_dos) != sizeof(m_dos))
+        if (owner.m_stream->read(&owner.dos_header) != sizeof(owner.dos_header))
             return STA_PARTIAL_READ;
 
-        if (m_dos.e_magic != IMAGE_DOS_SIGNATURE)
+        if (owner.dos_header.e_magic != IMAGE_DOS_SIGNATURE)
             return (err)-100;
 
-        if (!m_dos.e_lfanew)
+        if (!owner.dos_header.e_lfanew)
             return (err)-101;
 
-        owner.m_stream->seek(stm_origin::begin, m_dos.e_lfanew);
+        owner.m_stream->seek(stm_origin::begin, owner.dos_header.e_lfanew);
 
-        if (owner.m_stream->read(&m_nt) != sizeof(m_nt))
+        if (owner.m_stream->read(&owner.nt_headers) != sizeof(owner.nt_headers))
             return STA_PARTIAL_READ;
 
-        if (m_nt.Signature != IMAGE_NT_SIGNATURE)
+        if (owner.nt_headers.Signature != IMAGE_NT_SIGNATURE)
             return (err)-200;
 
         owner.size = calc_size(owner, state);
         return STA_SUCCESS;
+    }
+
+    err img::commit(hy::img& owner) {
+        owner.m_stream->seek(stm_origin::begin);
+        if (owner.m_stream->write(owner.dos_header) != sizeof(owner.dos_header))
+            return STA_PARTIAL_READ;
+
+        owner.m_stream->seek(stm_origin::begin, owner.dos_header.e_lfanew);
+        return owner.m_stream->write(owner.nt_headers) == sizeof(owner.nt_headers)
+            ? STA_SUCCESS : STA_PARTIAL_READ;
+    }
+
+    err img::set_entry_point(hy::img& owner, const std::uint32_t rva) {
+        owner.nt_headers.OptionalHeader.AddressOfEntryPoint = rva;
+        return STA_SUCCESS;
+    }
+
+    err img::clear_tls_callbacks(hy::img& owner) {
+        if (owner.nt_headers.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_TLS)
+            return STA_SUCCESS;
+
+        const auto& directory = owner.nt_headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
+        if (!directory.VirtualAddress)
+            return STA_SUCCESS;
+
+        err error = STA_SUCCESS;
+        std::vector<seg> segments_;
+        for (const auto& segment : segments(owner, &error))
+            segments_.push_back(segment);
+        if (error != STA_SUCCESS)
+            return error;
+
+        const auto directory_offset = resolve_rva(owner, directory.VirtualAddress, segments_);
+        if (!directory_offset)
+            return STA_PARTIAL_READ;
+
+        IMAGE_TLS_DIRECTORY64 tls{};
+        owner.m_stream->seek(stm_origin::begin, *directory_offset);
+        if (owner.m_stream->read(&tls) != sizeof(tls))
+            return STA_PARTIAL_READ;
+        if (!tls.AddressOfCallBacks)
+            return STA_SUCCESS;
+
+        if (tls.AddressOfCallBacks < owner.nt_headers.OptionalHeader.ImageBase)
+            return STA_PARTIAL_READ;
+        const auto callbacks_rva = tls.AddressOfCallBacks - owner.nt_headers.OptionalHeader.ImageBase;
+        if (callbacks_rva > std::numeric_limits<DWORD>::max())
+            return STA_PARTIAL_READ;
+
+        const auto callbacks_offset = resolve_rva(
+            owner,
+            static_cast<DWORD>(callbacks_rva),
+            segments_
+        );
+        if (!callbacks_offset)
+            return STA_PARTIAL_READ;
+
+        constexpr ULONGLONG terminator = 0;
+        owner.m_stream->seek(stm_origin::begin, *callbacks_offset);
+        return owner.m_stream->write(terminator) == sizeof(terminator)
+            ? STA_SUCCESS
+            : STA_PARTIAL_READ;
     }
 
     std::size_t img::calc_size(hy::img& owner, img_state state) {
@@ -38,7 +102,8 @@ namespace hy::shim {
         if (state == img_state::header) {
             auto generator = segments(owner, &error);
             const auto first_it = generator.begin();
-            if (error != STA_SUCCESS) return sizeof(m_dos) + sizeof(m_nt);
+            if (error != STA_SUCCESS)
+                return sizeof(owner.dos_header) + sizeof(owner.nt_headers);
 
             return (*first_it).base - owner.base;
         }
@@ -55,20 +120,21 @@ namespace hy::shim {
     }
 
     std::generator<seg> img::segments(hy::img& owner, err* error) {
-        const auto count = m_nt.FileHeader.NumberOfSections;
+        const auto count = owner.nt_headers.FileHeader.NumberOfSections;
         if (count == 0) {
             if (error) *error = STA_PARTIAL_READ;
             co_return;
         }
 
-        const auto offset = FIELD_OFFSET(IMAGE_NT_HEADERS, OptionalHeader) + m_nt.FileHeader.SizeOfOptionalHeader;
+        const auto offset = FIELD_OFFSET(IMAGE_NT_HEADERS, OptionalHeader) +
+            owner.nt_headers.FileHeader.SizeOfOptionalHeader;
         if (!offset) {
             if (error) *error = STA_PARTIAL_READ;
             co_return;
         }
 
         IMAGE_SECTION_HEADER header;
-        owner.m_stream->seek(stm_origin::begin, m_dos.e_lfanew + offset);
+        owner.m_stream->seek(stm_origin::begin, owner.dos_header.e_lfanew + offset);
 
         for (WORD i = 0; i < count; i++) {
             if (!owner.m_stream->read(&header)) {
@@ -87,7 +153,7 @@ namespace hy::shim {
         if (owner.m_state != img_state::flat)
             return rva;
 
-        if (rva < m_nt.OptionalHeader.SizeOfHeaders)
+        if (rva < owner.nt_headers.OptionalHeader.SizeOfHeaders)
             return rva;
 
         for (const auto& segment : segments) {
@@ -132,11 +198,54 @@ namespace hy::shim {
         return std::nullopt;
     }
 
-    std::generator<imp> img::imports(hy::img& owner, err* error) {
-        if (m_nt.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_IMPORT)
+    std::generator<imp_desc> img::import_descriptors(hy::img& owner, err* error) {
+        if (owner.nt_headers.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_IMPORT)
             co_return;
 
-        const auto& directory = m_nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        const auto& directory =
+            owner.nt_headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!directory.VirtualAddress || !directory.Size)
+            co_return;
+
+        std::vector<seg> segments_;
+        for (const auto& segment : segments(owner, error))
+            segments_.push_back(segment);
+
+        const auto directory_offset = resolve_rva(owner, directory.VirtualAddress, segments_);
+        if (!directory_offset) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
+
+        const auto descriptor_count = directory.Size / sizeof(IMAGE_IMPORT_DESCRIPTOR);
+        for (std::size_t index = 0; index < descriptor_count; ++index) {
+            const auto offset = *directory_offset + index * sizeof(IMAGE_IMPORT_DESCRIPTOR);
+            IMAGE_IMPORT_DESCRIPTOR descriptor{};
+            owner.m_stream->seek(stm_origin::begin, offset);
+            if (owner.m_stream->read(&descriptor) != sizeof(descriptor)) {
+                if (error) *error = STA_PARTIAL_READ;
+                co_return;
+            }
+            if (!descriptor.Name && !descriptor.FirstThunk && !descriptor.OriginalFirstThunk)
+                co_return;
+
+            const auto module_offset = resolve_rva(owner, descriptor.Name, segments_);
+            const auto module = module_offset ? read_string(owner, *module_offset) : std::nullopt;
+            if (!module) {
+                if (error) *error = STA_PARTIAL_READ;
+                co_return;
+            }
+
+            co_yield imp_desc(owner, offset, *module);
+        }
+    }
+
+    std::generator<imp> img::imports(hy::img& owner, err* error) {
+        if (owner.nt_headers.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_IMPORT)
+            co_return;
+
+        const auto& directory =
+            owner.nt_headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
         if (!directory.VirtualAddress || !directory.Size)
             co_return;
 
@@ -228,10 +337,11 @@ namespace hy::shim {
     }
 
     std::generator<exp> img::exports(hy::img& owner, err* error) {
-        if (m_nt.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_EXPORT)
+        if (owner.nt_headers.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_EXPORT)
             co_return;
 
-        const auto& directory = m_nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+        const auto& directory =
+            owner.nt_headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
         if (!directory.VirtualAddress || !directory.Size)
             co_return;
 
@@ -318,7 +428,7 @@ namespace hy::shim {
     }
 
     err img::reloc(hy::img& owner, ptr new_base, const reloc_writer& writer) {
-        ptr old_base = m_nt.OptionalHeader.ImageBase;
+        ptr old_base = owner.nt_headers.OptionalHeader.ImageBase;
 
         if (old_base == new_base)
             return STA_SUCCESS;
@@ -343,7 +453,7 @@ namespace hy::shim {
         if (owner.m_state != img_state::mapped)
             return failure;
 
-        const auto& opt = m_nt.OptionalHeader;
+        const auto& opt = owner.nt_headers.OptionalHeader;
 
         if (opt.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_BASERELOC)
             return failure;

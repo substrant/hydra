@@ -29,7 +29,7 @@ namespace hy {
         std::size_t virtual_size;
 
     public:
-        inline std::size_t calc_base(const img_state state, ptr base = -1) const {
+        inline ptr calc_base(const img_state state, ptr base = -1) const {
             if (base == -1) base = img_base;
             return base + (state == img_state::flat ? physical_offset : virtual_offset);
         }
@@ -102,9 +102,6 @@ namespace hy {
 
 namespace hy::shim {
     class img {
-        IMAGE_DOS_HEADER m_dos{};
-        IMAGE_NT_HEADERS m_nt{};
-
         std::optional<std::size_t> resolve_rva(hy::img& owner, DWORD rva, const std::vector<seg>& segments);
 
         std::optional<std::string> read_string(hy::img& owner, std::size_t offset);
@@ -112,11 +109,19 @@ namespace hy::shim {
     public:
         err parse(hy::img& owner, img_state state);
 
+        err set_entry_point(hy::img& owner, std::uint32_t rva);
+
+        err commit(hy::img& owner);
+
+        err clear_tls_callbacks(hy::img& owner);
+
         std::size_t calc_size(hy::img& owner, img_state state);
 
         std::generator<seg> segments(hy::img& owner, err* error);
 
         std::generator<imp> imports(hy::img& owner, err* error);
+
+        std::generator<imp_desc> import_descriptors(hy::img& owner, err* error);
 
         std::generator<exp> exports(hy::img& owner, err* error);
 

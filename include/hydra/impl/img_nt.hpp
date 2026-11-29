@@ -109,6 +109,14 @@ namespace hy::shim {
 
         std::optional<std::string> read_string(hy::img& owner, std::size_t offset);
 
+        std::optional<std::uint32_t> va_to_rva(hy::img& owner, ULONGLONG address);
+
+        std::optional<IMAGE_TLS_DIRECTORY64> read_tls_directory(
+            hy::img& owner,
+            const std::vector<seg>& segments,
+            err* error
+        );
+
     public:
         err parse(hy::img& owner, img_state state);
 
@@ -117,6 +125,10 @@ namespace hy::shim {
         err commit(hy::img& owner);
 
         err clear_tls_callbacks(hy::img& owner);
+
+        std::generator<std::uint32_t> tls_callbacks(hy::img& owner, err* error);
+
+        std::optional<std::uint32_t> tls_index_rva(hy::img& owner, err* error);
 
         std::size_t calc_size(hy::img& owner, img_state state);
 

@@ -93,6 +93,100 @@ namespace hy::shim {
             : STA_PARTIAL_READ;
     }
 
+    std::optional<std::uint32_t> img::va_to_rva(hy::img& owner, const ULONGLONG address) {
+        const auto image_base = owner.nt_headers.OptionalHeader.ImageBase;
+        if (address < image_base || address - image_base > std::numeric_limits<std::uint32_t>::max())
+            return std::nullopt;
+
+        return static_cast<std::uint32_t>(address - image_base);
+    }
+
+    std::optional<IMAGE_TLS_DIRECTORY64> img::read_tls_directory(
+        hy::img& owner,
+        const std::vector<seg>& segments,
+        err* error
+    ) {
+        if (owner.nt_headers.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_TLS)
+            return std::nullopt;
+
+        const auto& directory = owner.nt_headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
+        if (!directory.VirtualAddress)
+            return std::nullopt;
+
+        const auto directory_offset = resolve_rva(owner, directory.VirtualAddress, segments);
+        if (!directory_offset) {
+            if (error) *error = STA_PARTIAL_READ;
+            return std::nullopt;
+        }
+
+        IMAGE_TLS_DIRECTORY64 tls{};
+        owner.m_stream->seek(stm_origin::begin, *directory_offset);
+        if (owner.m_stream->read(&tls) != sizeof(tls)) {
+            if (error) *error = STA_PARTIAL_READ;
+            return std::nullopt;
+        }
+
+        return tls;
+    }
+
+    std::generator<std::uint32_t> img::tls_callbacks(hy::img& owner, err* error) {
+        std::vector<seg> segments_;
+        for (const auto& segment : segments(owner, error))
+            segments_.push_back(segment);
+
+        const auto tls = read_tls_directory(owner, segments_, error);
+        if (!tls || !tls->AddressOfCallBacks)
+            co_return;
+
+        const auto callbacks_rva = va_to_rva(owner, tls->AddressOfCallBacks);
+        if (!callbacks_rva) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
+
+        const auto callbacks_offset = resolve_rva(owner, *callbacks_rva, segments_);
+        if (!callbacks_offset) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
+
+        for (std::size_t callback_index = 0;; ++callback_index) {
+            ULONGLONG callback = 0;
+            owner.m_stream->seek(stm_origin::begin, *callbacks_offset + callback_index * sizeof(callback));
+            if (owner.m_stream->read(&callback) != sizeof(callback)) {
+                if (error) *error = STA_PARTIAL_READ;
+                co_return;
+            }
+
+            if (!callback)
+                co_return;
+
+            const auto callback_rva = va_to_rva(owner, callback);
+            if (!callback_rva) {
+                if (error) *error = STA_PARTIAL_READ;
+                co_return;
+            }
+
+            co_yield *callback_rva;
+        }
+    }
+
+    std::optional<std::uint32_t> img::tls_index_rva(hy::img& owner, err* error) {
+        std::vector<seg> segments_;
+        for (const auto& segment : segments(owner, error))
+            segments_.push_back(segment);
+
+        const auto tls = read_tls_directory(owner, segments_, error);
+        if (!tls || !tls->AddressOfIndex)
+            return std::nullopt;
+
+        const auto index_rva = va_to_rva(owner, tls->AddressOfIndex);
+        if (!index_rva && error)
+            *error = STA_PARTIAL_READ;
+
+        return index_rva;
+    }
+
     std::size_t img::calc_size(hy::img& owner, img_state state) {
         if (state == img_state::inherit)
             state = owner.m_state;

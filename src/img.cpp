@@ -13,6 +13,14 @@ namespace hy {
         return m_owner.m_impl.clear_tls_callbacks(m_owner);
     }
 
+    std::generator<std::uint32_t> tls_dir::callbacks(err* error) {
+        return m_owner.m_impl.tls_callbacks(m_owner, error);
+    }
+
+    std::optional<std::uint32_t> tls_dir::index_rva(err* error) {
+        return m_owner.m_impl.tls_index_rva(m_owner, error);
+    }
+
     std::expected<seg, err> img::segment(std::string_view name) {
         auto error = STA_PARTIAL_READ;
         auto generator = segments(&error);

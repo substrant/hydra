@@ -43,6 +43,18 @@ namespace hy {
 
     public:
         err clear_callbacks();
+
+        std::generator<std::uint32_t> callbacks(err* error);
+
+        inline std::generator<std::uint32_t> callbacks() {
+            return callbacks(nullptr);
+        }
+
+        std::optional<std::uint32_t> index_rva(err* error);
+
+        inline std::optional<std::uint32_t> index_rva() {
+            return index_rva(nullptr);
+        }
     };
 
     class img : public blk {

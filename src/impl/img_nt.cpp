@@ -4,6 +4,8 @@
 
 #include <hydra/img.hpp>
 
+#include <limits>
+
 namespace hy::shim {
     err img::parse(hy::img& owner, img_state state) {
         owner.base = owner.m_stream->seek(stm_origin::begin);
@@ -206,6 +208,133 @@ namespace hy::shim {
                         static_cast<DWORD>(thunk.u1.AddressOfData),
                         segments_
                     );
+
+                    if (name_offset)
+                        name = read_string(owner, *name_offset + FIELD_OFFSET(IMAGE_IMPORT_BY_NAME, Name));
+
+                    if (!name) {
+                        if (error) *error = STA_PARTIAL_READ;
+                        co_return;
+                    }
+                }
+
+                co_yield imp(
+                    owner.base + *thunk_offset + thunk_index * sizeof(thunk),
+                    sizeof(thunk),
+                    *module,
+                    std::move(name),
+                    ordinal
+                );
+            }
+        }
+    }
+
+    std::generator<imp> img::delay_imports(hy::img& owner, err* error) {
+        if (m_nt.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT)
+            co_return;
+
+        const auto& directory = m_nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
+        if (!directory.VirtualAddress || !directory.Size)
+            co_return;
+
+        std::vector<seg> segments_;
+        for (const auto& segment : segments(owner, error))
+            segments_.push_back(segment);
+
+        const auto directory_offset = resolve_rva(owner, directory.VirtualAddress, segments_);
+        if (!directory_offset) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
+
+        const auto read = [&]<typename T>(const std::size_t offset, T& value) {
+            owner.m_stream->seek(stm_origin::begin, offset);
+            return owner.m_stream->read(&value) == sizeof(value);
+        };
+
+        const auto descriptor_count = directory.Size / sizeof(IMAGE_DELAYLOAD_DESCRIPTOR);
+        for (std::size_t descriptor_index = 0; descriptor_index < descriptor_count; ++descriptor_index) {
+            IMAGE_DELAYLOAD_DESCRIPTOR descriptor{};
+            if (!read(*directory_offset + descriptor_index * sizeof(descriptor), descriptor)) {
+                if (error) *error = STA_PARTIAL_READ;
+                co_return;
+            }
+
+            if (!descriptor.Attributes.AllAttributes &&
+                !descriptor.DllNameRVA &&
+                !descriptor.ModuleHandleRVA &&
+                !descriptor.ImportAddressTableRVA &&
+                !descriptor.ImportNameTableRVA &&
+                !descriptor.BoundImportAddressTableRVA &&
+                !descriptor.UnloadInformationTableRVA &&
+                !descriptor.TimeDateStamp)
+                co_return;
+
+            const auto rva_based = (descriptor.Attributes.AllAttributes & 1) != 0;
+            const auto to_rva = [&](std::uint64_t value) -> std::optional<DWORD> {
+                if (!rva_based) {
+                    const auto image_base = static_cast<std::uint64_t>(m_nt.OptionalHeader.ImageBase);
+                    if (value < image_base)
+                        return std::nullopt;
+
+                    value -= image_base;
+                }
+
+                if (value > std::numeric_limits<DWORD>::max())
+                    return std::nullopt;
+
+                return static_cast<DWORD>(value);
+            };
+
+            const auto module_rva = to_rva(descriptor.DllNameRVA);
+            const auto lookup_rva = to_rva(
+                descriptor.ImportNameTableRVA
+                    ? descriptor.ImportNameTableRVA
+                    : descriptor.ImportAddressTableRVA
+            );
+            const auto thunk_rva = to_rva(descriptor.ImportAddressTableRVA);
+            if (!module_rva || !lookup_rva || !thunk_rva) {
+                if (error) *error = STA_PARTIAL_READ;
+                co_return;
+            }
+
+            const auto module_offset = resolve_rva(owner, *module_rva, segments_);
+            const auto module = module_offset ? read_string(owner, *module_offset) : std::nullopt;
+            const auto lookup_offset = resolve_rva(owner, *lookup_rva, segments_);
+            const auto thunk_offset = resolve_rva(owner, *thunk_rva, segments_);
+            if (!module || !lookup_offset || !thunk_offset) {
+                if (error) *error = STA_PARTIAL_READ;
+                co_return;
+            }
+
+            const auto lookup_count =
+                (owner.size - std::min(owner.size, *lookup_offset)) / sizeof(IMAGE_THUNK_DATA);
+            const auto thunk_count =
+                (owner.size - std::min(owner.size, *thunk_offset)) / sizeof(IMAGE_THUNK_DATA);
+
+            for (std::size_t thunk_index = 0;
+                thunk_index < std::min(lookup_count, thunk_count);
+                ++thunk_index) {
+                IMAGE_THUNK_DATA thunk{};
+                if (!read(*lookup_offset + thunk_index * sizeof(thunk), thunk)) {
+                    if (error) *error = STA_PARTIAL_READ;
+                    co_return;
+                }
+
+                if (!thunk.u1.AddressOfData)
+                    break;
+
+                std::optional<std::string> name;
+                std::optional<std::uint16_t> ordinal;
+
+                if (IMAGE_SNAP_BY_ORDINAL(thunk.u1.Ordinal)) {
+                    ordinal = static_cast<std::uint16_t>(IMAGE_ORDINAL(thunk.u1.Ordinal));
+                }
+                else {
+                    const auto name_rva = to_rva(thunk.u1.AddressOfData);
+                    const auto name_offset = name_rva
+                        ? resolve_rva(owner, *name_rva, segments_)
+                        : std::nullopt;
 
                     if (name_offset)
                         name = read_string(owner, *name_offset + FIELD_OFFSET(IMAGE_IMPORT_BY_NAME, Name));

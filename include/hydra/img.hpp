@@ -61,6 +61,14 @@ namespace hy {
             return imports(nullptr);
         }
 
+        std::generator<imp> delay_imports(err* error) {
+            return m_impl.delay_imports(*this, error);
+        }
+
+        inline std::generator<imp> delay_imports() {
+            return delay_imports(nullptr);
+        }
+
         std::generator<exp> exports(err* error) {
             return m_impl.exports(*this, error);
         }

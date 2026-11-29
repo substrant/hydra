@@ -33,6 +33,7 @@ namespace hy::impl {
         { impl.parse(owner, state) } -> std::same_as<err>;
         { impl.segments(owner, error) } -> std::same_as<std::generator<hy::seg>>;
         { impl.imports(owner, error) } -> std::same_as<std::generator<hy::imp>>;
+        { impl.delay_imports(owner, error) } -> std::same_as<std::generator<hy::imp>>;
         { impl.exports(owner, error) } -> std::same_as<std::generator<hy::exp>>;
         { impl.calc_size(owner, state) } -> std::same_as<std::size_t>;
     };

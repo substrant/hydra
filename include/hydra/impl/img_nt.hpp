@@ -65,6 +65,7 @@ namespace hy {
     };
 
     struct imp : blk {
+        const std::uint32_t rva;
         const std::string module;
         const std::optional<std::string> name;
         const std::optional<std::uint16_t> ordinal;
@@ -72,11 +73,13 @@ namespace hy {
         explicit imp(
             const ptr base,
             const std::size_t size,
+            const std::uint32_t rva,
             std::string module,
             std::optional<std::string> name,
             const std::optional<std::uint16_t> ordinal
         ) :
             blk(base, size),
+            rva(rva),
             module(std::move(module)),
             name(std::move(name)),
             ordinal(ordinal) { }

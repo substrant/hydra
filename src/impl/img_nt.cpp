@@ -328,6 +328,7 @@ namespace hy::shim {
                 co_yield imp(
                     owner.base + *thunk_offset + thunk_index * sizeof(thunk),
                     sizeof(thunk),
+                    static_cast<std::uint32_t>(descriptor.FirstThunk + thunk_index * sizeof(thunk)),
                     *module,
                     std::move(name),
                     ordinal

@@ -4,6 +4,7 @@
 
 #include <hydra/img.hpp>
 
+#include <array>
 #include <limits>
 
 namespace hy::shim {
@@ -152,19 +153,30 @@ namespace hy::shim {
             co_return;
         }
 
-        const auto read = [&]<typename T>(const std::size_t offset, T& value) {
+        const auto read_many = [&]<typename T>(
+            const std::size_t offset,
+            T* values,
+            const std::size_t count
+        ) {
+            const auto size = count * sizeof(T);
             owner.m_stream->seek(stm_origin::begin, offset);
-            return owner.m_stream->read(&value) == sizeof(value);
+            return owner.m_stream->read(reinterpret_cast<std::int8_t*>(values), size) == size;
         };
 
         const auto descriptor_count = directory.Size / sizeof(IMAGE_IMPORT_DESCRIPTOR);
-        for (std::size_t descriptor_index = 0; descriptor_index < descriptor_count; ++descriptor_index) {
-            IMAGE_IMPORT_DESCRIPTOR descriptor{};
-            if (!read(*directory_offset + descriptor_index * sizeof(descriptor), descriptor)) {
-                if (error) *error = STA_PARTIAL_READ;
-                co_return;
-            }
+        const auto descriptors_size = descriptor_count * sizeof(IMAGE_IMPORT_DESCRIPTOR);
+        if (*directory_offset > owner.size || descriptors_size > owner.size - *directory_offset) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
 
+        std::vector<IMAGE_IMPORT_DESCRIPTOR> descriptors(descriptor_count);
+        if (descriptor_count && !read_many(*directory_offset, descriptors.data(), descriptor_count)) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
+
+        for (const auto& descriptor : descriptors) {
             if (!descriptor.Name && !descriptor.FirstThunk && !descriptor.OriginalFirstThunk)
                 co_return;
 
@@ -185,46 +197,71 @@ namespace hy::shim {
                 co_return;
             }
 
-            const auto thunk_count = (owner.size - std::min(owner.size, *lookup_offset)) / sizeof(IMAGE_THUNK_DATA);
-            for (std::size_t thunk_index = 0; thunk_index < thunk_count; ++thunk_index) {
-                IMAGE_THUNK_DATA thunk{};
-                if (!read(*lookup_offset + thunk_index * sizeof(thunk), thunk)) {
+            const auto lookup_count =
+                (owner.size - std::min(owner.size, *lookup_offset)) / sizeof(IMAGE_THUNK_DATA);
+            const auto thunk_count =
+                (owner.size - std::min(owner.size, *thunk_offset)) / sizeof(IMAGE_THUNK_DATA);
+            const auto count = std::min(lookup_count, thunk_count);
+
+            constexpr auto chunk_size = 0x1000 / sizeof(IMAGE_THUNK_DATA);
+            std::array<IMAGE_THUNK_DATA, chunk_size> thunks{};
+            bool terminated = false;
+
+            for (std::size_t thunk_index = 0; thunk_index < count && !terminated;) {
+                const auto lookup_address = owner.base + *lookup_offset + thunk_index * sizeof(IMAGE_THUNK_DATA);
+                const auto page_remaining = 0x1000 - (lookup_address.i & 0xFFF);
+                const auto page_count = std::max<std::size_t>(1, page_remaining / sizeof(IMAGE_THUNK_DATA));
+                const auto read_count = std::min({ count - thunk_index, thunks.size(), page_count });
+
+                if (!read_many(
+                    *lookup_offset + thunk_index * sizeof(IMAGE_THUNK_DATA),
+                    thunks.data(),
+                    read_count
+                )) {
                     if (error) *error = STA_PARTIAL_READ;
                     co_return;
                 }
 
-                if (!thunk.u1.AddressOfData)
-                    break;
-
-                std::optional<std::string> name;
-                std::optional<std::uint16_t> ordinal;
-
-                if (IMAGE_SNAP_BY_ORDINAL(thunk.u1.Ordinal)) {
-                    ordinal = static_cast<std::uint16_t>(IMAGE_ORDINAL(thunk.u1.Ordinal));
-                }
-                else {
-                    const auto name_offset = resolve_rva(
-                        owner,
-                        static_cast<DWORD>(thunk.u1.AddressOfData),
-                        segments_
-                    );
-
-                    if (name_offset)
-                        name = read_string(owner, *name_offset + FIELD_OFFSET(IMAGE_IMPORT_BY_NAME, Name));
-
-                    if (!name) {
-                        if (error) *error = STA_PARTIAL_READ;
-                        co_return;
+                for (std::size_t chunk_index = 0; chunk_index < read_count; ++chunk_index) {
+                    const auto& thunk = thunks[chunk_index];
+                    if (!thunk.u1.AddressOfData) {
+                        terminated = true;
+                        break;
                     }
+
+                    std::optional<std::string> name;
+                    std::optional<std::uint16_t> ordinal;
+
+                    if (IMAGE_SNAP_BY_ORDINAL(thunk.u1.Ordinal)) {
+                        ordinal = static_cast<std::uint16_t>(IMAGE_ORDINAL(thunk.u1.Ordinal));
+                    }
+                    else {
+                        const auto name_offset = resolve_rva(
+                            owner,
+                            static_cast<DWORD>(thunk.u1.AddressOfData),
+                            segments_
+                        );
+
+                        if (name_offset)
+                            name = read_string(owner, *name_offset + FIELD_OFFSET(IMAGE_IMPORT_BY_NAME, Name));
+
+                        if (!name) {
+                            if (error) *error = STA_PARTIAL_READ;
+                            co_return;
+                        }
+                    }
+
+                    const auto index = thunk_index + chunk_index;
+                    co_yield imp(
+                        owner.base + *thunk_offset + index * sizeof(thunk),
+                        sizeof(thunk),
+                        *module,
+                        std::move(name),
+                        ordinal
+                    );
                 }
 
-                co_yield imp(
-                    owner.base + *thunk_offset + thunk_index * sizeof(thunk),
-                    sizeof(thunk),
-                    *module,
-                    std::move(name),
-                    ordinal
-                );
+                thunk_index += read_count;
             }
         }
     }
@@ -247,18 +284,30 @@ namespace hy::shim {
             co_return;
         }
 
-        const auto read = [&]<typename T>(const std::size_t offset, T& value) {
+        const auto read_many = [&]<typename T>(
+            const std::size_t offset,
+            T* values,
+            const std::size_t count
+        ) {
+            const auto size = count * sizeof(T);
             owner.m_stream->seek(stm_origin::begin, offset);
-            return owner.m_stream->read(&value) == sizeof(value);
+            return owner.m_stream->read(reinterpret_cast<std::int8_t*>(values), size) == size;
         };
 
         const auto descriptor_count = directory.Size / sizeof(IMAGE_DELAYLOAD_DESCRIPTOR);
-        for (std::size_t descriptor_index = 0; descriptor_index < descriptor_count; ++descriptor_index) {
-            IMAGE_DELAYLOAD_DESCRIPTOR descriptor{};
-            if (!read(*directory_offset + descriptor_index * sizeof(descriptor), descriptor)) {
-                if (error) *error = STA_PARTIAL_READ;
-                co_return;
-            }
+        const auto descriptors_size = descriptor_count * sizeof(IMAGE_DELAYLOAD_DESCRIPTOR);
+        if (*directory_offset > owner.size || descriptors_size > owner.size - *directory_offset) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
+
+        std::vector<IMAGE_DELAYLOAD_DESCRIPTOR> descriptors(descriptor_count);
+        if (descriptor_count && !read_many(*directory_offset, descriptors.data(), descriptor_count)) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
+
+        for (const auto& descriptor : descriptors) {
 
             if (!descriptor.Attributes.AllAttributes &&
                 !descriptor.DllNameRVA &&
@@ -311,47 +360,66 @@ namespace hy::shim {
                 (owner.size - std::min(owner.size, *lookup_offset)) / sizeof(IMAGE_THUNK_DATA);
             const auto thunk_count =
                 (owner.size - std::min(owner.size, *thunk_offset)) / sizeof(IMAGE_THUNK_DATA);
+            const auto count = std::min(lookup_count, thunk_count);
 
-            for (std::size_t thunk_index = 0;
-                thunk_index < std::min(lookup_count, thunk_count);
-                ++thunk_index) {
-                IMAGE_THUNK_DATA thunk{};
-                if (!read(*lookup_offset + thunk_index * sizeof(thunk), thunk)) {
+            constexpr auto chunk_size = 0x1000 / sizeof(IMAGE_THUNK_DATA);
+            std::array<IMAGE_THUNK_DATA, chunk_size> thunks{};
+            bool terminated = false;
+
+            for (std::size_t thunk_index = 0; thunk_index < count && !terminated;) {
+                const auto lookup_address = owner.base + *lookup_offset + thunk_index * sizeof(IMAGE_THUNK_DATA);
+                const auto page_remaining = 0x1000 - (lookup_address.i & 0xFFF);
+                const auto page_count = std::max<std::size_t>(1, page_remaining / sizeof(IMAGE_THUNK_DATA));
+                const auto read_count = std::min({ count - thunk_index, thunks.size(), page_count });
+
+                if (!read_many(
+                    *lookup_offset + thunk_index * sizeof(IMAGE_THUNK_DATA),
+                    thunks.data(),
+                    read_count
+                )) {
                     if (error) *error = STA_PARTIAL_READ;
                     co_return;
                 }
 
-                if (!thunk.u1.AddressOfData)
-                    break;
-
-                std::optional<std::string> name;
-                std::optional<std::uint16_t> ordinal;
-
-                if (IMAGE_SNAP_BY_ORDINAL(thunk.u1.Ordinal)) {
-                    ordinal = static_cast<std::uint16_t>(IMAGE_ORDINAL(thunk.u1.Ordinal));
-                }
-                else {
-                    const auto name_rva = to_rva(thunk.u1.AddressOfData);
-                    const auto name_offset = name_rva
-                        ? resolve_rva(owner, *name_rva, segments_)
-                        : std::nullopt;
-
-                    if (name_offset)
-                        name = read_string(owner, *name_offset + FIELD_OFFSET(IMAGE_IMPORT_BY_NAME, Name));
-
-                    if (!name) {
-                        if (error) *error = STA_PARTIAL_READ;
-                        co_return;
+                for (std::size_t chunk_index = 0; chunk_index < read_count; ++chunk_index) {
+                    const auto& thunk = thunks[chunk_index];
+                    if (!thunk.u1.AddressOfData) {
+                        terminated = true;
+                        break;
                     }
+
+                    std::optional<std::string> name;
+                    std::optional<std::uint16_t> ordinal;
+
+                    if (IMAGE_SNAP_BY_ORDINAL(thunk.u1.Ordinal)) {
+                        ordinal = static_cast<std::uint16_t>(IMAGE_ORDINAL(thunk.u1.Ordinal));
+                    }
+                    else {
+                        const auto name_rva = to_rva(thunk.u1.AddressOfData);
+                        const auto name_offset = name_rva
+                            ? resolve_rva(owner, *name_rva, segments_)
+                            : std::nullopt;
+
+                        if (name_offset)
+                            name = read_string(owner, *name_offset + FIELD_OFFSET(IMAGE_IMPORT_BY_NAME, Name));
+
+                        if (!name) {
+                            if (error) *error = STA_PARTIAL_READ;
+                            co_return;
+                        }
+                    }
+
+                    const auto index = thunk_index + chunk_index;
+                    co_yield imp(
+                        owner.base + *thunk_offset + index * sizeof(thunk),
+                        sizeof(thunk),
+                        *module,
+                        std::move(name),
+                        ordinal
+                    );
                 }
 
-                co_yield imp(
-                    owner.base + *thunk_offset + thunk_index * sizeof(thunk),
-                    sizeof(thunk),
-                    *module,
-                    std::move(name),
-                    ordinal
-                );
+                thunk_index += read_count;
             }
         }
     }
@@ -379,6 +447,16 @@ namespace hy::shim {
             return owner.m_stream->read(&value) == sizeof(value);
         };
 
+        const auto read_many = [&]<typename T>(
+            const std::size_t offset,
+            T* values,
+            const std::size_t count
+        ) {
+            const auto size = count * sizeof(T);
+            owner.m_stream->seek(stm_origin::begin, offset);
+            return owner.m_stream->read(reinterpret_cast<std::int8_t*>(values), size) == size;
+        };
+
         IMAGE_EXPORT_DIRECTORY exports{};
         if (!read(*directory_offset, exports)) {
             if (error) *error = STA_PARTIAL_READ;
@@ -393,13 +471,36 @@ namespace hy::shim {
             co_return;
         }
 
+        const auto functions_size = static_cast<std::size_t>(exports.NumberOfFunctions) * sizeof(DWORD);
+        const auto names_size = static_cast<std::size_t>(exports.NumberOfNames) * sizeof(DWORD);
+        const auto ordinals_size = static_cast<std::size_t>(exports.NumberOfNames) * sizeof(WORD);
+        if (*functions_offset > owner.size || functions_size > owner.size - *functions_offset ||
+            (exports.NumberOfNames && (
+                *names_offset > owner.size || names_size > owner.size - *names_offset ||
+                *ordinals_offset > owner.size || ordinals_size > owner.size - *ordinals_offset
+            ))) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
+
+        std::vector<DWORD> function_rvas(exports.NumberOfFunctions);
+        std::vector<DWORD> name_rvas(exports.NumberOfNames);
+        std::vector<WORD> ordinal_indices(exports.NumberOfNames);
+        if ((exports.NumberOfFunctions &&
+            !read_many(*functions_offset, function_rvas.data(), function_rvas.size())) ||
+            (exports.NumberOfNames && (
+                !read_many(*names_offset, name_rvas.data(), name_rvas.size()) ||
+                !read_many(*ordinals_offset, ordinal_indices.data(), ordinal_indices.size())
+            ))) {
+            if (error) *error = STA_PARTIAL_READ;
+            co_return;
+        }
+
         std::vector<std::optional<std::string>> names(exports.NumberOfFunctions);
         for (DWORD name_index = 0; name_index < exports.NumberOfNames; ++name_index) {
-            DWORD name_rva;
-            WORD ordinal_index;
-            if (!read(*names_offset + name_index * sizeof(name_rva), name_rva) ||
-                !read(*ordinals_offset + name_index * sizeof(ordinal_index), ordinal_index) ||
-                ordinal_index >= names.size()) {
+            const auto name_rva = name_rvas[name_index];
+            const auto ordinal_index = ordinal_indices[name_index];
+            if (ordinal_index >= names.size()) {
                 if (error) *error = STA_PARTIAL_READ;
                 co_return;
             }
@@ -412,11 +513,7 @@ namespace hy::shim {
         }
 
         for (DWORD function_index = 0; function_index < exports.NumberOfFunctions; ++function_index) {
-            DWORD function_rva;
-            if (!read(*functions_offset + function_index * sizeof(function_rva), function_rva)) {
-                if (error) *error = STA_PARTIAL_READ;
-                co_return;
-            }
+            const auto function_rva = function_rvas[function_index];
 
             if (!function_rva)
                 continue;
@@ -486,23 +583,23 @@ namespace hy::shim {
             static_cast<std::uint64_t>(new_base) -
             static_cast<std::uint64_t>(old_base);
 
-        const auto read = [&]<typename T>(std::size_t offset, T & value) {
+        const auto read = [&](const std::size_t offset, void* data, const std::size_t size) {
             stream.seek(stm_origin::begin, static_cast<std::ptrdiff_t>(offset));
 
             return stream.read(
-                reinterpret_cast<std::int8_t*>(&value), sizeof(T)
-            ) == sizeof(T);
+                reinterpret_cast<std::int8_t*>(data), size
+            ) == size;
         };
 
-        const auto write = [&]<typename T>(std::size_t offset, const T & value) {
+        const auto write = [&](const std::size_t offset, const void* data, const std::size_t size) {
             if (writer)
-                return writer(owner.base + offset, &value, sizeof(T));
+                return writer(owner.base + offset, data, size);
 
             stream.seek(stm_origin::begin, static_cast<std::ptrdiff_t>(offset));
 
             return stream.write(
-                reinterpret_cast<const std::int8_t*>(&value), sizeof(T)
-            ) == sizeof(T);
+                reinterpret_cast<const std::int8_t*>(data), size
+            ) == size;
         };
 
         const auto valid = [&](std::size_t offset, std::size_t size) {
@@ -513,8 +610,12 @@ namespace hy::shim {
         if (!valid(dir.VirtualAddress, dir.Size))
             return failure;
 
-        std::size_t cursor = dir.VirtualAddress;
-        const std::size_t end = cursor + dir.Size;
+        std::vector<std::uint8_t> relocations(dir.Size);
+        if (!read(dir.VirtualAddress, relocations.data(), relocations.size()))
+            return failure;
+
+        std::size_t cursor = 0;
+        const auto end = relocations.size();
 
         while (cursor < end) {
             IMAGE_BASE_RELOCATION block{};
@@ -522,8 +623,7 @@ namespace hy::shim {
             if (end - cursor < sizeof(block))
                 return failure;
 
-            if (!read(cursor, block))
-                return failure;
+            std::memcpy(&block, relocations.data() + cursor, sizeof(block));
 
             if (block.SizeOfBlock < sizeof(block) ||
                 block.SizeOfBlock > end - cursor)
@@ -535,16 +635,25 @@ namespace hy::shim {
                 return failure;
 
             const auto count = entries_size / sizeof(WORD);
+            const auto page_rva = static_cast<std::size_t>(block.VirtualAddress);
+            if (page_rva >= opt.SizeOfImage)
+                return failure;
+
+            const auto page_size = std::min<std::size_t>(0x1000, opt.SizeOfImage - page_rva);
+            std::array<std::uint8_t, 0x1000> page{};
+            std::array<bool, 0x1000> touched{};
+            bool page_loaded = false;
 
             for (std::size_t i = 0; i < count; ++i) {
                 WORD entry{};
-
-                if (!read(cursor + sizeof(block) + i * sizeof(entry), entry))
-                    return failure;
+                std::memcpy(
+                    &entry,
+                    relocations.data() + cursor + sizeof(block) + i * sizeof(entry),
+                    sizeof(entry)
+                );
 
                 const auto type = entry >> 12;
                 const auto offset = entry & 0xFFF;
-                const auto rva = static_cast<std::size_t>(block.VirtualAddress) + offset;
 
                 switch (type) {
                 case IMAGE_REL_BASED_ABSOLUTE:
@@ -553,13 +662,22 @@ namespace hy::shim {
                 case IMAGE_REL_BASED_DIR64: {
                     std::uint64_t value{};
 
-                    if (!valid(rva, sizeof(value)) || !read(rva, value))
+                    if (offset > page_size || sizeof(value) > page_size - offset)
                         return failure;
+
+                    if (!page_loaded) {
+                        if (!read(page_rva, page.data(), page_size))
+                            return failure;
+
+                        page_loaded = true;
+                    }
+
+                    std::memcpy(&value, page.data() + offset, sizeof(value));
 
                     value += delta;
 
-                    if (!write(rva, value))
-                        return failure;
+                    std::memcpy(page.data() + offset, &value, sizeof(value));
+                    std::fill_n(touched.begin() + offset, sizeof(value), true);
 
                     break;
                 }
@@ -567,13 +685,22 @@ namespace hy::shim {
                 case IMAGE_REL_BASED_HIGHLOW: {
                     std::uint32_t value{};
 
-                    if (!valid(rva, sizeof(value)) || !read(rva, value))
+                    if (offset > page_size || sizeof(value) > page_size - offset)
                         return failure;
+
+                    if (!page_loaded) {
+                        if (!read(page_rva, page.data(), page_size))
+                            return failure;
+
+                        page_loaded = true;
+                    }
+
+                    std::memcpy(&value, page.data() + offset, sizeof(value));
 
                     value += static_cast<std::uint32_t>(delta);
 
-                    if (!write(rva, value))
-                        return failure;
+                    std::memcpy(page.data() + offset, &value, sizeof(value));
+                    std::fill_n(touched.begin() + offset, sizeof(value), true);
 
                     break;
                 }
@@ -581,6 +708,20 @@ namespace hy::shim {
                 default:
                     return failure;
                 }
+            }
+
+            for (std::size_t begin = 0; begin < page_size;) {
+                while (begin < page_size && !touched[begin])
+                    ++begin;
+
+                auto end_ = begin;
+                while (end_ < page_size && touched[end_])
+                    ++end_;
+
+                if (begin < end_ && !write(page_rva + begin, page.data() + begin, end_ - begin))
+                    return failure;
+
+                begin = end_;
             }
 
             cursor += block.SizeOfBlock;
